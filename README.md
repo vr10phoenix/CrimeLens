@@ -1,5 +1,5 @@
 ``` 
-   ____  ____   ___   __  __  _____  _      _____  _   _  ____  
+       ____  ____   ___   __  __  _____  _      _____  _   _  ____  
       / ___||  _ \ |_ _| |  \/  || ____|| |    | ____|| \ | |/ ___| 
      | |    | |_) | | |  | |\/| ||  _|  | |    |  _|  |  \| |\___ \ 
      | |___ |  _ <  | |  | |  | || |___ | |___ | |___ | |\  | ___) |
@@ -206,6 +206,6 @@ npm run dev
 - Improving Network graph to capture patterns.
 
 ### Contributors
-**P Vardhan Reddy** - Full‑stack development, data engineering, ML models, UI/UX design
+**P Vardhan Reddy** - Full‑stack development, data engineering, ML models, UI/UX design  
 **Ujjwal Gupta**    - Backend development, API design, and deployment workflows
 
