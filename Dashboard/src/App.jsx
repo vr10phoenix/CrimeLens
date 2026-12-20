@@ -1,901 +1,1203 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { 
-  Send, User, Shield, Map as MapIcon, Activity, Database, AlertTriangle, 
-  Menu, Search, MoreVertical, BrainCircuit, Network, BarChart3, 
-  Crosshair, Zap, Fingerprint, Lock, ChevronRight, Eye, Radio,ZoomIn , ZoomOut , Maximize,
-  DatabaseIcon , ShieldAlert
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Send,
+  User,
+  Shield,
+  Activity,
+  AlertTriangle,
+  BrainCircuit,
+  Network,
+  BarChart3,
+  Crosshair,
+  Zap,
+  Fingerprint,
+  ChevronRight,
+  Radio,
+  X,
+  Copy,
+  Check,
+  Trash2,
+  RefreshCw,
+  Terminal,
+  Command,
+  Maximize2,
+  Minimize2,
+  Search,
+  Sparkles,
+  SlidersHorizontal,
+  ArrowUpRight,
+  CornerDownLeft,
 } from 'lucide-react';
 import axios from 'axios';
 import AnalyticsPage from './pages/AnalyticsPage';
+import NetworkSection from './components/NetworkSection';
+import ErrorBoundary from './components/ErrorBoundary';
 
-// MOCK DATA: KARNATAKA POLICE INTEL
-const MOCK_DATA = {
-  analytics: {
-    stats: [
-      { label: "Active FIRs (30d)", value: "2,451", trend: "+12%", danger: true },
-      { label: "Arrests Executed", value: "843", trend: "+5%", danger: false },
-      { label: "Conviction Rate", value: "68.4%", trend: "-2.1%", danger: true },
-      { label: "Active Units", value: "142", trend: "Optimal", danger: false }
-    ],
-    trends: [45, 52, 38, 65, 48, 71, 59, 80, 65, 92, 78, 85]
-  },
-  ml: {
-    hotspots: [
-      { id: 1, name: "Shivajinagar Sector 4", risk: 92, type: "Organized Crime" },
-      { id: 2, name: "Koramangala 8th Block", risk: 78, type: "Narcotics" },
-      { id: 3, name: "Mangaluru Port Zone", risk: 85, type: "Smuggling" },
-      { id: 4, name: "Hubballi Central", risk: 64, type: "Extortion" },
-      { id: 4, name: "Commerecial Street : JP Morgan", risk: 81, type: "Mass Bank Robbery" },
-    ]
-  },
-  network: {
-    nodes: [
-      { id: 1, name: "Target Alpha", role: "Syndicate Boss", x: 50, y: 20, status: "active" },
-      { id: 2, name: "Operative B", role: "Enforcer", x: 25, y: 50, status: "arrested" },
-      { id: 3, name: "Operative C", role: "Financier", x: 75, y: 50, status: "monitoring" },
-      { id: 4, name: "Runner D1", role: "Street Level", x: 15, y: 80, status: "active" },
-      { id: 5, name: "Runner D2", role: "Street Level", x: 35, y: 80, status: "active" },
-      { id: 6, name: "Shell Corp X", role: "Laundering", x: 85, y: 80, status: "active" },
-    ],
-    edges: [
-      { source: 1, target: 2 }, { source: 1, target: 3 },
-      { source: 2, target: 4 }, { source: 2, target: 5 },
-      { source: 3, target: 6 }
-    ]
-  }
-};
+const CHAT_API = 'http://localhost:8000/api/chat';
+const INTEL_API = 'http://localhost:8001/api';
 
+const WORKBENCHES = [
+  { id: 'analytics', num: '01', label: 'Analytics', code: 'ANALYTICS_CORE', icon: BarChart3 },
+  { id: 'ml', num: '02', label: 'Predictive AI', code: 'ML_INFERENCE', icon: BrainCircuit },
+  { id: 'network', num: '03', label: 'Topology', code: 'NEO4J_GRAPH', icon: Network },
+];
 
-// KSP Conversional UI component
-const Card = ({ children, className = "", title, icon: Icon, action }) => (
-  <div className={`relative bg-slate-900/60 backdrop-blur-md border border-slate-700/50 rounded-xl overflow-hidden ${className}`}>
-    {/* Tactical corner accents */}
-    <div className="absolute top-0 left-0 w-2 h-2 border-t border-l border-blue-500/50" />
-    <div className="absolute top-0 right-0 w-2 h-2 border-t border-r border-blue-500/50" />
-    <div className="absolute bottom-0 left-0 w-2 h-2 border-b border-l border-blue-500/50" />
-    <div className="absolute bottom-0 right-0 w-2 h-2 border-b border-r border-blue-500/50" />
-    
-    {(title || Icon) && (
-      <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800/60 bg-slate-800/30">
-        <div className="flex items-center gap-2">
-          {Icon && <Icon size={16} className="text-blue-400" />}
-          <h3 className="text-sm font-semibold text-slate-200 uppercase tracking-wider">{title}</h3>
-        </div>
-        {action}
-      </div>
-    )}
-    <div className="p-5">{children}</div>
-  </div>
-);
+const QUICK_PROMPTS = [
+  { code: 'qry.syndicate', text: 'Pull arrest records for Syndicate Alpha' },
+  { code: 'qry.cyber', text: 'Analyze cybercrime trends for Q3 in Bengaluru' },
+  { code: 'qry.maritime', text: 'Cross-reference Mangaluru port manifests' },
+  { code: 'qry.warrants', text: 'List pending warrants in Hubballi' },
+];
 
-const CustomLineChart = ({ data }) => {
-  const max = Math.max(...data);
-  return (
-    <div className="w-full h-48 flex items-end justify-between gap-1 relative">
-      <div className="absolute inset-0 border-b border-l border-slate-700/50" />
-      {data.map((val, i) => (
-        <div key={i} className="relative group w-full flex justify-center h-full items-end z-10">
-          <div 
-            className="w-full bg-gradient-to-t from-blue-600/80 to-cyan-400/80 rounded-t-sm transition-all duration-500 hover:opacity-100 opacity-60"
-            style={{ height: `${(val / max) * 100}%` }}
-          />
-          <div className="absolute -top-8 bg-slate-800 text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity border border-slate-600 z-20">
-            {val}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-};
-
-
-// CHATBOT INTERFACE
-const ChatModule = () => {
+// ============================================================================
+// 1. PERSISTENT PALANTIR AIP CO-PILOT DRAWER (SLIDE-OVER + FULLSCREEN MODE)
+// ============================================================================
+const AIPCopilotDrawer = ({
+  open,
+  onClose,
+  pendingQuery,
+  onConsumePendingQuery,
+  activeWorkbench,
+}) => {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const messagesEndRef = useRef(null);
+  const [expanded, setExpanded] = useState(false);
+  const [copiedIdx, setCopiedIdx] = useState(null);
 
-  const quickPrompts = [
-    "Pull arrest records for Syndicate Alpha",
-    "Analyze cybercrime trends for Q3 in BLR",
-    "Cross-reference Mangaluru port manifests",
-    "List pending warrants in Hubballi"
-  ];
+  const messagesEndRef = useRef(null);
+  const inputRef = useRef(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
 
-  const sendMessage = async (e, promptText = null) => {
-    if (e) e.preventDefault();
-    const query = promptText || input.trim();
-    if (!query || loading) return;
+  useEffect(() => {
+    if (open) {
+      setTimeout(() => inputRef.current?.focus(), 120);
+    }
+  }, [open]);
 
-    setInput('');
-    setMessages(prev => [...prev, { role: 'user', content: query }]);
-    setLoading(true);
+  const transmitQuery = useCallback(
+    async (rawText) => {
+      const query = String(rawText || '').trim();
+      if (!query || loading) return;
 
+      const ts = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      setInput('');
+      setMessages((prev) => [...prev, { role: 'user', content: query, ts }]);
+      setLoading(true);
+
+      try {
+        const res = await axios.post(CHAT_API, { query });
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content: res.data?.reply || 'No intelligence payload returned.',
+            ts: new Date().toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            }),
+          },
+        ]);
+      } catch {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            isError: true,
+            content:
+              'UPLINK_ERR: CrimeLens AIP server (localhost:8000) is offline. Verify service status and retry.',
+            ts: new Date().toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            }),
+          },
+        ]);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [loading]
+  );
+
+  // Auto-fire cross-workbench "Investigate in AIP" queries
+  useEffect(() => {
+    if (open && pendingQuery) {
+      transmitQuery(pendingQuery);
+      onConsumePendingQuery();
+    }
+  }, [open, pendingQuery, transmitQuery, onConsumePendingQuery]);
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    transmitQuery(input);
+  };
+
+  const handleCopy = async (text, idx) => {
     try {
-      const res = await axios.post('http://localhost:8000/api/chat', { query });
-      setMessages(prev => [...prev, { role: 'assistant', content: res.data.reply }]);
-    } catch (error) {
-      setMessages(prev => [...prev, { role: 'assistant', content: 'System Error: Main intelligence server offline. Trying backup nodes...' }]);
-    } finally {
-      setLoading(false);
+      await navigator.clipboard.writeText(text);
+      setCopiedIdx(idx);
+      setTimeout(() => setCopiedIdx(null), 1600);
+    } catch {
+      // Ignore clipboard permissions
     }
   };
 
   return (
-    <div className="flex flex-col h-full relative">
-      <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-[0.02] pointer-events-none" />
-      
-      <div className="flex-1 overflow-y-auto p-6 space-y-6 z-10">
-        {messages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center max-w-3xl mx-auto animate-in fade-in duration-700">
-            <div className="relative mb-8 group">
-              <div className="absolute inset-0 bg-blue-500 blur-3xl opacity-20 group-hover:opacity-40 transition-opacity rounded-full animate-pulse" />
-              <Shield size={72} className="text-blue-400 relative z-10" strokeWidth={1} />
-              <Crosshair size={120} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-blue-500/20 animate-[spin_10s_linear_infinite]" />
-            </div>
-            <h2 className="text-3xl font-bold text-white mb-2 tracking-tight">CrimeLens AI</h2>
-            <p className="text-slate-400 text-sm mb-8 max-w-lg">
-              Secure neural-link established. Querying criminal databases, real-time FIR logs, and predictive risk matrices.
-            </p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
-              {quickPrompts.map((prompt, i) => (
-                <button 
-                  key={i} onClick={(e) => sendMessage(e, prompt)}
-                  className="p-4 text-sm text-left border border-slate-700/50 bg-slate-800/30 hover:bg-slate-700/50 hover:border-blue-500/50 rounded-xl transition-all text-slate-300 flex items-center justify-between group backdrop-blur-sm"
+    <AnimatePresence>
+      {open && (
+        <>
+          {/* Subtle Backdrop */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={onClose}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px]"
+          />
+
+          {/* Slide-Over / Expandable AIP Terminal */}
+          <motion.aside
+            initial={{ x: '100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '100%' }}
+            transition={{ type: 'spring', damping: 32, stiffness: 320 }}
+            className={`fixed top-0 right-0 bottom-0 z-50 bg-[#07080a] border-l border-white/[0.12] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.85)] transition-[width] duration-200 ${
+              expanded ? 'w-full' : 'w-full sm:w-[480px] lg:w-[540px]'
+            }`}
+          >
+            {/* AIP Header */}
+            <div className="h-14 px-5 flex items-center justify-between border-b border-white/[0.08] bg-[#090b0f] shrink-0">
+              <div className="flex items-center gap-2.5">
+                <span className="w-2 h-2 bg-blue-400 animate-pulse" />
+                <span className="text-xs font-mono font-semibold text-white tracking-[0.16em] uppercase">
+                  CrimeLens AIP
+                </span>
+                <span className="text-[10px] font-mono text-zinc-500 border-l border-white/[0.1] pl-2.5 hidden sm:inline">
+                  ctx:{activeWorkbench}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {messages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMessages([])}
+                    title="Clear session"
+                    className="p-1.5 text-zinc-500 hover:text-rose-400 transition-colors cursor-pointer"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setExpanded((v) => !v)}
+                  title={expanded ? 'Dock drawer' : 'Expand full terminal'}
+                  className="p-1.5 text-zinc-500 hover:text-white transition-colors cursor-pointer"
                 >
-                  {prompt}
-                  <ChevronRight size={16} className="opacity-0 group-hover:opacity-100 group-hover:text-blue-400 transition-all group-hover:translate-x-1" />
+                  {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  title="Close (Esc)"
+                  className="p-1.5 text-zinc-500 hover:text-white transition-colors cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
+
+            {/* Stream Body */}
+            <div
+              className="flex-1 overflow-y-auto px-5 py-6"
+              style={{
+                backgroundImage:
+                  'radial-gradient(rgba(255,255,255,0.045) 1px, transparent 1px)',
+                backgroundSize: '22px 22px',
+              }}
+            >
+              {messages.length === 0 ? (
+                <div className="h-full flex flex-col justify-center max-w-2xl mx-auto">
+                  <div className="border-l-2 border-blue-400 pl-4 mb-7">
+                    <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-blue-400 mb-1.5">
+                      aip.ready
+                    </p>
+                    <h3 className="text-2xl font-semibold text-white tracking-tight">
+                      Live Intelligence Co-Pilot.
+                    </h3>
+                    <p className="text-xs sm:text-sm text-zinc-400 mt-1.5 leading-relaxed">
+                      Query FIR records, syndicate connections, and predictive risk scores
+                      without leaving your active workbench.
+                    </p>
+                  </div>
+
+                  <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-zinc-500 mb-2.5">
+                    suggested_directives
+                  </p>
+                  <div className="grid grid-cols-1 gap-2">
+                    {QUICK_PROMPTS.map((q) => (
+                      <button
+                        key={q.code}
+                        type="button"
+                        onClick={() => transmitQuery(q.text)}
+                        className="group text-left px-4 py-3 border border-white/[0.08] bg-[#090b0f]/90 hover:border-blue-400/50 hover:bg-white/[0.04] transition-all cursor-pointer flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <span className="block text-[10px] font-mono text-zinc-500 mb-0.5">
+                            {q.code}
+                          </span>
+                          <span className="text-xs sm:text-sm text-zinc-200 group-hover:text-white">
+                            {q.text}
+                          </span>
+                        </div>
+                        <ChevronRight
+                          size={14}
+                          className="text-zinc-600 group-hover:text-blue-400 shrink-0 transition-transform group-hover:translate-x-0.5"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="max-w-3xl mx-auto space-y-5">
+                  {messages.map((msg, idx) => {
+                    const isUser = msg.role === 'user';
+                    return (
+                      <div
+                        key={idx}
+                        className={`flex gap-3 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}
+                      >
+                        <div
+                          className={`w-7 h-7 shrink-0 border flex items-center justify-center ${
+                            isUser
+                              ? 'bg-white text-black border-white'
+                              : msg.isError
+                              ? 'bg-rose-500/10 border-rose-500/40 text-rose-400'
+                              : 'bg-[#090b0f] border-white/[0.14] text-blue-400'
+                          }`}
+                        >
+                          {isUser ? <User size={13} /> : <Zap size={13} />}
+                        </div>
+
+                        <div
+                          className={`max-w-[85%] ${
+                            isUser
+                              ? 'bg-white/[0.07] border border-white/[0.14] px-3.5 py-2.5 text-white'
+                              : `border-l-2 pl-3.5 py-0.5 ${
+                                  msg.isError
+                                    ? 'border-rose-500 text-rose-300'
+                                    : 'border-blue-400/70 text-zinc-200'
+                                }`
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-4 mb-1 text-[10px] font-mono text-zinc-500">
+                            <span>{isUser ? 'OP.VARDHAN' : 'AIP.ENGINE'}</span>
+                            <div className="flex items-center gap-2">
+                              <span>{msg.ts}</span>
+                              {!isUser && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopy(msg.content, idx)}
+                                  className="text-zinc-500 hover:text-white cursor-pointer"
+                                  title="Copy output"
+                                >
+                                  {copiedIdx === idx ? (
+                                    <Check size={11} className="text-emerald-400" />
+                                  ) : (
+                                    <Copy size={11} />
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
+                            {msg.content}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {loading && (
+                    <div className="flex gap-3">
+                      <div className="w-7 h-7 shrink-0 border border-white/[0.14] bg-[#090b0f] text-blue-400 flex items-center justify-center">
+                        <Activity size={13} className="animate-pulse" />
+                      </div>
+                      <div className="border-l-2 border-blue-400/40 pl-3.5 py-1.5 text-xs font-mono text-zinc-400">
+                        traversing_knowledge_graph<span className="animate-pulse">...</span>
+                      </div>
+                    </div>
+                  )}
+                  <div ref={messagesEndRef} />
+                </div>
+              )}
+            </div>
+
+            {/* Command Input */}
+            <div className="p-4 border-t border-white/[0.08] bg-[#090b0f] shrink-0">
+              <form onSubmit={handleSubmit} className="relative flex items-center">
+                <Radio
+                  size={14}
+                  className={`absolute left-3.5 text-blue-400 ${
+                    loading ? 'animate-pulse' : ''
+                  }`}
+                />
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  disabled={loading}
+                  placeholder="Query entities, FIRs, or syndicates..."
+                  className="w-full bg-[#07080a] border border-white/[0.12] focus:border-blue-400/70 text-white pl-10 pr-24 py-3 font-mono text-xs sm:text-sm placeholder:text-zinc-600 outline-none transition-colors"
+                />
+                <button
+                  type="submit"
+                  disabled={loading || !input.trim()}
+                  className="absolute right-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white text-black hover:bg-zinc-200 disabled:bg-zinc-800 disabled:text-zinc-600 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <span>Send</span>
+                  <Send size={11} />
+                </button>
+              </form>
+            </div>
+          </motion.aside>
+        </>
+      )}
+    </AnimatePresence>
+  );
+};
+
+// ============================================================================
+// 2. GLOBAL OMNIBAR COMMAND PALETTE (⌘K / Ctrl+K)
+// ============================================================================
+const GlobalOmnibar = ({
+  open,
+  onClose,
+  onSelectWorkbench,
+  onOpenAIP,
+}) => {
+  const [query, setQuery] = useState('');
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    if (open) {
+      setQuery('');
+      setTimeout(() => inputRef.current?.focus(), 40);
+    }
+  }, [open]);
+
+  const commands = useMemo(
+    () => [
+      ...WORKBENCHES.map((w) => ({
+        id: `wb-${w.id}`,
+        label: `Switch to ${w.num} · ${w.label}`,
+        hint: w.code,
+        icon: w.icon,
+        run: () => onSelectWorkbench(w.id),
+      })),
+      {
+        id: 'open-aip',
+        label: 'Open CrimeLens AIP Co-Pilot',
+        hint: '⌘J',
+        icon: Sparkles,
+        run: () => onOpenAIP(null),
+      },
+    ],
+    [onSelectWorkbench, onOpenAIP]
+  );
+
+  const filtered = commands.filter(
+    (c) =>
+      !query.trim() ||
+      c.label.toLowerCase().includes(query.toLowerCase()) ||
+      c.hint.toLowerCase().includes(query.toLowerCase())
+  );
+
+  const handleEnter = () => {
+    if (filtered.length > 0 && !query.trim()) {
+      filtered[0].run();
+      onClose();
+      return;
+    }
+    if (filtered.length > 0) {
+      filtered[0].run();
+      onClose();
+    } else if (query.trim()) {
+      // Forward arbitrary natural-language input directly to AIP Co-Pilot
+      onOpenAIP(query.trim());
+      onClose();
+    }
+  };
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.14 }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start justify-center pt-[14vh] px-4"
+        >
+          <motion.div
+            initial={{ opacity: 0, y: -12, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.98 }}
+            transition={{ duration: 0.16 }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl bg-[#090b0f] border border-white/[0.15] shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/[0.08]">
+              <Search size={15} className="text-blue-400 shrink-0" />
+              <input
+                ref={inputRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') onClose();
+                  if (e.key === 'Enter') handleEnter();
+                }}
+                placeholder="Jump workbench or type any question for CrimeLens AIP..."
+                className="flex-1 bg-transparent text-sm font-mono text-white placeholder:text-zinc-600 outline-none"
+              />
+              <button
+                type="button"
+                onClick={onClose}
+                className="text-zinc-500 hover:text-white cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="divide-y divide-white/[0.05] max-h-[320px] overflow-y-auto">
+              {filtered.map((cmd) => {
+                const Icon = cmd.icon;
+                return (
+                  <button
+                    key={cmd.id}
+                    type="button"
+                    onClick={() => {
+                      cmd.run();
+                      onClose();
+                    }}
+                    className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-white/[0.05] transition-colors cursor-pointer group"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Icon size={14} className="text-zinc-500 group-hover:text-blue-400" />
+                      <span className="text-xs sm:text-sm text-zinc-200 group-hover:text-white truncate">
+                        {cmd.label}
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-mono text-zinc-500">{cmd.hint}</span>
+                  </button>
+                );
+              })}
+
+              {query.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenAIP(query.trim());
+                    onClose();
+                  }}
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left bg-blue-500/[0.07] hover:bg-blue-500/[0.14] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Sparkles size={14} className="text-blue-400 shrink-0" />
+                    <span className="text-xs sm:text-sm text-white truncate">
+                      Ask CrimeLens AIP: <strong className="text-blue-300">"{query}"</strong>
+                    </span>
+                  </div>
+                  <CornerDownLeft size={12} className="text-blue-400 shrink-0" />
+                </button>
+              )}
+            </div>
+
+            <div className="px-4 py-2 border-t border-white/[0.08] bg-[#07080a] flex items-center justify-between text-[10px] font-mono text-zinc-500">
+              <span>ENTER execute · ESC close</span>
+              <span>⌘J toggle AIP Co-Pilot</span>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+
+// ============================================================================
+// 3. INTERACTIVE PREDICTIVE AI WORKBENCH (WITH RISK GAUGE + AIP HANDOFF)
+// ============================================================================
+const RiskRadialGauge = ({ score = 0 }) => {
+  const clamped = Math.max(0, Math.min(100, Number(score) || 0));
+  const r = 46;
+  const circ = 2 * Math.PI * r;
+  const offset = circ - (clamped / 100) * circ;
+  const stroke = clamped >= 80 ? '#f43f5e' : clamped >= 55 ? '#60a5fa' : '#34d399';
+
+  return (
+    <div className="relative w-32 h-32 mx-auto flex items-center justify-center">
+      <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90">
+        <circle
+          cx="60"
+          cy="60"
+          r={r}
+          fill="none"
+          stroke="rgba(255,255,255,0.07)"
+          strokeWidth="7"
+        />
+        <circle
+          cx="60"
+          cy="60"
+          r={r}
+          fill="none"
+          stroke={stroke}
+          strokeWidth="7"
+          strokeDasharray={circ}
+          strokeDashoffset={offset}
+          strokeLinecap="butt"
+          style={{ transition: 'stroke-dashoffset 450ms ease, stroke 250ms ease' }}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center font-mono">
+        <span className="text-2xl font-semibold text-white tabular-nums">
+          {clamped.toFixed(1)}
+        </span>
+        <span className="text-[9px] uppercase tracking-[0.18em] text-zinc-500">
+          risk_idx
+        </span>
+      </div>
+    </div>
+  );
+};
+
+const MLPredictiveWorkbench = ({ onInvestigateInAIP }) => {
+  const [districtData, setDistrictData] = useState([]);
+  const [riskyPersons, setRiskyPersons] = useState([]);
+  const [threshold, setThreshold] = useState(0);
+  const [selectedPerson, setSelectedPerson] = useState(null);
+  const [hoveredCell, setHoveredCell] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+
+    Promise.all([
+      axios.get(`${INTEL_API}/analytics/district_crimes`, { signal: controller.signal }),
+      axios.get(`${INTEL_API}/ml/risk-scores?limit=12`, { signal: controller.signal }),
+    ])
+      .then(([districtRes, riskRes]) => {
+        const dList = Array.isArray(districtRes.data) ? districtRes.data : [];
+        const rList = Array.isArray(riskRes.data) ? riskRes.data : [];
+        setDistrictData(dList);
+        setRiskyPersons(rList);
+        if (rList.length > 0) setSelectedPerson(rList[0]);
+      })
+      .catch((err) => {
+        if (axios.isCancel(err)) return;
+        setError('Unable to reach ML inference backend (localhost:8001).');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [refreshTick]);
+
+  const filteredPersons = useMemo(
+    () => riskyPersons.filter((p) => (Number(p.risk_score) || 0) >= threshold),
+    [riskyPersons, threshold]
+  );
+
+  const maxCases = Math.max(...districtData.map((d) => Number(d.case_count) || 0), 1);
+
+  const cells = useMemo(
+    () =>
+      Array.from({ length: 64 }, (_, i) => {
+        if (!districtData.length) {
+          return { idx: i, district: 'Unassigned', cases: 0, risk: 0 };
+        }
+        const d = districtData[i % districtData.length];
+        const cases = Number(d.case_count) || 0;
+        const risk = Math.min(100, Math.round((cases / maxCases) * 100));
+        return { idx: i, district: d.districtname || 'Unknown', cases, risk };
+      }),
+    [districtData, maxCases]
+  );
+
+  const getCellColor = (risk) => {
+    if (risk >= 80) return '#f43f5e';
+    if (risk >= 55) return '#60a5fa';
+    if (risk >= 30) return '#1d4ed8';
+    return '#141820';
+  };
+
+  return (
+    <div className="h-full overflow-y-auto bg-[#07080a] p-4 sm:p-6 lg:p-8">
+      <div className="max-w-[1600px] mx-auto space-y-6">
+        {/* Workbench Header */}
+        <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-white/[0.08]">
+          <div>
+            <p className="text-[11px] font-mono text-blue-400 uppercase tracking-[0.18em] mb-1">
+              workbench.02 · ml_inference
+            </p>
+            <h2 className="text-2xl font-semibold text-white tracking-tight">
+              Predictive Risk & Threat Scoring
+            </h2>
+            <p className="text-xs text-zinc-500 mt-1">
+              Filter by probability threshold, inspect subject risk telemetry, or hand off directly to AIP
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Interactive Threshold Slider */}
+            <div className="flex items-center gap-3 px-3.5 py-1.5 border border-white/[0.1] bg-[#090b0f] text-[11px] font-mono">
+              <SlidersHorizontal size={12} className="text-blue-400" />
+              <span className="text-zinc-400">MIN RISK</span>
+              <input
+                type="range"
+                min={0}
+                max={95}
+                step={5}
+                value={threshold}
+                onChange={(e) => setThreshold(Number(e.target.value))}
+                className="w-24 accent-blue-400 cursor-pointer"
+              />
+              <span className="text-white tabular-nums w-8 text-right">{threshold}%</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setRefreshTick((t) => t + 1)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-zinc-200 transition-colors cursor-pointer"
+            >
+              <RefreshCw size={12} />
+              Recompute
+            </button>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-pulse">
+            <div className="lg:col-span-4 h-[440px] bg-white/[0.03] border border-white/[0.08]" />
+            <div className="lg:col-span-5 h-[440px] bg-white/[0.03] border border-white/[0.08]" />
+            <div className="lg:col-span-3 h-[440px] bg-white/[0.03] border border-white/[0.08]" />
+          </div>
+        ) : error ? (
+          <div className="border border-white/[0.08] bg-[#090b0f] p-10 text-center">
+            <AlertTriangle size={22} className="text-rose-400 mx-auto mb-2" />
+            <p className="text-xs font-mono text-zinc-300 mb-4">{error}</p>
+            <button
+              type="button"
+              onClick={() => setRefreshTick((t) => t + 1)}
+              className="px-4 py-1.5 rounded-full bg-white text-black text-xs font-semibold cursor-pointer"
+            >
+              Retry Connection
+            </button>
           </div>
         ) : (
-          <div className="max-w-4xl mx-auto space-y-6">
-            {messages.map((msg, idx) => (
-              <div key={idx} className={`flex gap-4 ${msg.role === 'user' ? 'flex-row-reverse' : 'flex-row'}`}>
-                <div className={`flex-shrink-0 w-10 h-10 rounded-xl flex items-center justify-center shadow-lg ${
-                  msg.role === 'user' ? 'bg-blue-600 text-white' : 'bg-slate-800 border border-slate-600 text-cyan-400'
-                }`}>
-                  {msg.role === 'user' ? <User size={18} /> : <Zap size={18} />}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Column 1: 8x8 Spatial Risk Matrix */}
+            <section className="lg:col-span-4 bg-[#07080a] border border-white/[0.08] flex flex-col">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08] bg-[#090b0f]">
+                <div className="flex items-center gap-2.5">
+                  <Crosshair size={14} className="text-blue-400" />
+                  <h3 className="text-xs font-semibold text-white uppercase tracking-[0.14em]">
+                    Spatial Risk Matrix
+                  </h3>
                 </div>
-                <div className={`max-w-[80%] p-4 text-sm leading-relaxed backdrop-blur-md ${
-                  msg.role === 'user' 
-                    ? 'bg-blue-600/90 text-white rounded-2xl rounded-tr-sm border border-blue-500' 
-                    : 'bg-slate-800/60 border border-slate-600/50 text-slate-200 rounded-2xl rounded-tl-sm shadow-[0_0_15px_rgba(0,0,0,0.2)]'
-                }`}>
-                  {msg.content}
+                <span className="text-[10px] font-mono text-zinc-500">CLICK TO QUERY</span>
+              </div>
+
+              <div className="p-5 flex-1 flex flex-col justify-between">
+                <div className="grid grid-cols-8 gap-1.5 bg-[#050608] p-3 border border-white/[0.06]">
+                  {cells.map((cell) => {
+                    const passes = cell.risk >= threshold;
+                    return (
+                      <button
+                        type="button"
+                        key={cell.idx}
+                        onMouseEnter={() => setHoveredCell(cell)}
+                        onMouseLeave={() => setHoveredCell(null)}
+                        onClick={() =>
+                          onInvestigateInAIP(
+                            `Provide a risk assessment and recent crime breakdown for ${cell.district} district (${cell.cases} FIRs logged).`
+                          )
+                        }
+                        className="aspect-square transition-all duration-150 hover:scale-110 cursor-pointer border border-white/[0.06] hover:border-white"
+                        style={{
+                          backgroundColor: getCellColor(cell.risk),
+                          opacity: passes ? Math.max(0.3, cell.risk / 100) : 0.08,
+                        }}
+                        aria-label={`${cell.district}: ${cell.risk}% risk`}
+                      />
+                    );
+                  })}
+                </div>
+
+                <div className="mt-4 pt-3 border-t border-white/[0.08] flex items-center justify-between text-[11px] font-mono">
+                  {hoveredCell ? (
+                    <>
+                      <span className="text-white truncate">{hoveredCell.district}</span>
+                      <span className="text-rose-400 shrink-0 tabular-nums">
+                        {hoveredCell.risk}% · {hoveredCell.cases.toLocaleString()} FIRs
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-zinc-500">click sector to open in AIP</span>
+                      <span className="text-rose-400">LOW → CRIT</span>
+                    </>
+                  )}
                 </div>
               </div>
-            ))}
-            {loading && (
-              <div className="flex gap-4">
-                <div className="flex-shrink-0 w-10 h-10 rounded-xl bg-slate-800 border border-slate-600 text-cyan-400 flex items-center justify-center">
-                  <Activity size={18} className="animate-pulse" />
+            </section>
+
+            {/* Column 2: Ranked Threat Queue */}
+            <section className="lg:col-span-5 bg-[#07080a] border border-white/[0.08] flex flex-col">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08] bg-[#090b0f]">
+                <div className="flex items-center gap-2.5">
+                  <AlertTriangle size={14} className="text-rose-400" />
+                  <h3 className="text-xs font-semibold text-white uppercase tracking-[0.14em]">
+                    Threat Forecast Queue
+                  </h3>
                 </div>
-                <div className="bg-slate-800/60 border border-slate-600/50 rounded-2xl rounded-tl-sm p-4 flex items-center gap-2">
-                  <div className="w-2 h-2 bg-cyan-400 rounded-full animate-bounce [animation-delay:-0.3s]" />
-                  <div className="w-2 h-2 bg-cyan-400 rounded-full animate-bounce [animation-delay:-0.15s]" />
-                  <div className="w-2 h-2 bg-cyan-400 rounded-full animate-bounce" />
-                </div>
+                <span className="text-[10px] font-mono text-zinc-400 tabular-nums">
+                  {filteredPersons.length} / {riskyPersons.length} SHOWN
+                </span>
               </div>
-            )}
-            <div ref={messagesEndRef} />
+
+              <div className="p-4 space-y-2 max-h-[430px] overflow-y-auto flex-1">
+                {filteredPersons.map((person, i) => {
+                  const score = Number(person.risk_score) || 0;
+                  const isCrit = score >= 80;
+                  const isSelected =
+                    selectedPerson?.accusedmasterid === person.accusedmasterid;
+
+                  return (
+                    <button
+                      type="button"
+                      key={person.accusedmasterid || i}
+                      onClick={() => setSelectedPerson(person)}
+                      className={`w-full text-left p-3.5 border transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-white/[0.06] border-white/[0.22]'
+                          : 'bg-[#090b0f]/80 border-white/[0.06] hover:border-white/[0.14]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3 mb-2">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`p-1.5 border shrink-0 ${
+                              isCrit
+                                ? 'border-rose-500/40 bg-rose-500/10 text-rose-400'
+                                : 'border-blue-400/30 bg-blue-500/10 text-blue-400'
+                            }`}
+                          >
+                            <Fingerprint size={14} />
+                          </div>
+                          <div className="min-w-0">
+                            <h4 className="text-xs sm:text-sm font-semibold text-white truncate">
+                              {person.accusedname}
+                            </h4>
+                            <p className="text-[10px] font-mono text-zinc-500">
+                              ID: {person.accusedmasterid}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0 font-mono">
+                          <div className="text-base font-semibold text-white tabular-nums leading-none">
+                            {score.toFixed(1)}
+                          </div>
+                          <span
+                            className={`text-[9px] uppercase tracking-widest ${
+                              isCrit ? 'text-rose-400' : 'text-blue-400'
+                            }`}
+                          >
+                            {isCrit ? 'CRIT' : 'ELEV'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="h-0.5 w-full bg-white/[0.06]">
+                        <div
+                          className="h-full"
+                          style={{
+                            width: `${Math.min(100, Math.max(4, score))}%`,
+                            backgroundColor: isCrit ? '#f43f5e' : '#60a5fa',
+                          }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+
+                {filteredPersons.length === 0 && (
+                  <div className="py-16 text-center text-xs font-mono text-zinc-600">
+                    no subjects exceed {threshold}% threshold
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Column 3: Active Subject Dossier + AIP Handoff */}
+            <section className="lg:col-span-3 bg-[#07080a] border border-white/[0.08] flex flex-col">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08] bg-[#090b0f]">
+                <span className="text-xs font-semibold text-white uppercase tracking-[0.14em]">
+                  Target Dossier
+                </span>
+                <span className="text-[10px] font-mono text-blue-400">ML.SCORE</span>
+              </div>
+
+              {selectedPerson ? (
+                <div className="p-5 flex-1 flex flex-col justify-between gap-6">
+                  <div className="space-y-5">
+                    <RiskRadialGauge score={selectedPerson.risk_score} />
+
+                    <div className="text-center">
+                      <h4 className="text-base font-semibold text-white">
+                        {selectedPerson.accusedname}
+                      </h4>
+                      <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
+                        MASTER_ID // {selectedPerson.accusedmasterid}
+                      </p>
+                    </div>
+
+                    <div className="divide-y divide-white/[0.06] border border-white/[0.08] bg-[#090b0f] text-xs font-mono">
+                      <div className="flex justify-between px-3 py-2">
+                        <span className="text-zinc-500">classification</span>
+                        <span
+                          className={
+                            Number(selectedPerson.risk_score) >= 80
+                              ? 'text-rose-400 font-semibold'
+                              : 'text-blue-400 font-semibold'
+                          }
+                        >
+                          {Number(selectedPerson.risk_score) >= 80
+                            ? 'CRITICAL_WATCH'
+                            : 'ELEVATED_WATCH'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between px-3 py-2">
+                        <span className="text-zinc-500">model_version</span>
+                        <span className="text-zinc-300">v2.4-xgb</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onInvestigateInAIP(
+                        `Pull full intelligence dossier, linked FIRs, and known syndicate associates for accused ${selectedPerson.accusedname} (ID: ${selectedPerson.accusedmasterid}, ML Risk Score: ${Number(
+                          selectedPerson.risk_score
+                        ).toFixed(1)}).`
+                      )
+                    }
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <Sparkles size={13} />
+                    <span>Investigate in AIP</span>
+                    <ArrowUpRight size={13} />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex-1 flex items-center justify-center p-6 text-center text-xs font-mono text-zinc-600">
+                  select a subject from the queue
+                </div>
+              )}
+            </section>
           </div>
         )}
       </div>
-
-      <div className="p-6 bg-slate-900/80 backdrop-blur-xl border-t border-slate-800 z-20">
-        <form onSubmit={sendMessage} className="max-w-4xl mx-auto relative flex items-center">
-          <div className="absolute left-4 text-blue-500 animate-pulse"><Radio size={20} /></div>
-          <input
-            type="text" placeholder="Transmit secure query..."
-            value={input} onChange={(e) => setInput(e.target.value)} disabled={loading}
-            className="w-full bg-slate-950/50 border border-slate-700 text-white pl-12 pr-14 py-4 rounded-xl focus:outline-none focus:border-blue-500 focus:shadow-[0_0_20px_rgba(59,130,246,0.2)] transition-all font-mono text-sm placeholder:text-slate-600"
-            autoFocus
-          />
-          <button 
-            type="submit" disabled={loading || !input.trim()} 
-            className="absolute right-2 p-2.5 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 disabled:text-slate-600 text-white rounded-lg transition-all"
-          >
-            <Send size={18} className={input.trim() && !loading ? "translate-x-0.5 -translate-y-0.5" : ""} />
-          </button>
-        </form>
-      </div>
     </div>
   );
 };
 
-// Not using : updated and more powerful module used 
-// CRIME ANALYTICS
-const AnalyticsModule = () => {
-  const [stats, setStats] = useState(null);
-  const [districtData, setDistrictData] = useState([]);
-  const [monthlyTrend, setMonthlyTrend] = useState([]);
-  const [crimeTypes, setCrimeTypes] = useState([]);
-  const [gangActivity, setGangActivity] = useState([]);
-  const [financialCrimes, setFinancialCrimes] = useState(null);
-
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [statsRes, districtRes, trendRes, crimeRes, gangRes, finRes] = await Promise.all([
-          axios.get('http://localhost:8001/api/analytics/stats'),
-          axios.get('http://localhost:8001/api/analytics/district_crimes'),
-          axios.get('http://localhost:8001/api/analytics/monthly_trend'),
-          axios.get('http://localhost:8001/api/analytics/crime_types'),
-          axios.get('http://localhost:8001/api/analytics/gang_activity'),
-          axios.get('http://localhost:8001/api/analytics/financial_crimes'),
-        ]);
-        setStats(statsRes.data);
-        setDistrictData(districtRes.data);
-        setMonthlyTrend(trendRes.data);
-        setCrimeTypes(crimeRes.data);
-        setGangActivity(gangRes.data);
-        setFinancialCrimes(finRes.data);
-      } catch (error) {
-        console.error("Analytics fetch error:", error);
-      }
-    };
-    fetchData();
-  }, []);
-
-  if (!stats) return <div className="p-8 text-slate-400">Loading analytics...</div>;
-
-  return (
-    <div className="p-8 space-y-6 overflow-y-auto h-full animate-in slide-in-from-bottom-4 duration-500">
-      <div className="flex items-center justify-between mb-8">
-        <div>
-          <h2 className="text-2xl font-bold text-white flex items-center gap-2">
-            <BarChart3 className="text-blue-500" /> State-Wide Crime Analytics
-          </h2>
-          <p className="text-slate-400 text-sm">Real-time telemetry and historical data aggregation.</p>
-        </div>
-        <div className="flex gap-2">
-          <span className="px-3 py-1 bg-slate-800 border border-slate-700 rounded text-xs text-slate-300">All Time</span>
-          <span className="px-3 py-1 bg-blue-600/20 border border-blue-500/50 rounded text-xs text-blue-400 animate-pulse flex items-center gap-2">
-            <span className="w-1.5 h-1.5 bg-blue-400 rounded-full" /> Live
-          </span>
-        </div>
-      </div>
-
-      {/* Stat Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <Card className="bg-slate-900/40">
-          <p className="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-2">Total FIRs</p>
-          <div className="flex items-end justify-between">
-            <h3 className="text-3xl font-bold text-white font-mono">{stats.total_firs}</h3>
-            <span className="text-xs font-bold px-2 py-1 rounded bg-slate-950 border border-blue-900/50 text-blue-400">Total</span>
-          </div>
-        </Card>
-        <Card className="bg-slate-900/40">
-          <p className="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-2">Accused Persons</p>
-          <h3 className="text-3xl font-bold text-white font-mono">{stats.total_accused}</h3>
-        </Card>
-        <Card className="bg-slate-900/40">
-          <p className="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-2">Active Gangs</p>
-          <h3 className="text-3xl font-bold text-white font-mono">{stats.total_gangs}</h3>
-        </Card>
-        <Card className="bg-slate-900/40">
-          <p className="text-slate-400 text-xs font-semibold uppercase tracking-wider mb-2">Financial Accounts</p>
-          <h3 className="text-3xl font-bold text-white font-mono">{stats.total_accounts}</h3>
-        </Card>
-      </div>
-
-      {/* Charts Area */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card title="Monthly Crime Trend (2 Years)" icon={Activity} className="lg:col-span-2">
-          <div className="w-full h-48 flex items-end justify-between gap-1 relative">
-            <div className="absolute inset-0 border-b border-l border-slate-700/50" />
-            {monthlyTrend.slice(-12).map((item, i) => {
-              const maxVal = Math.max(...monthlyTrend.map(d => d.cases));
-              return (
-                <div key={i} className="relative group w-full flex justify-center h-full items-end z-10">
-                  <div
-                    className="w-full bg-gradient-to-t from-blue-600/80 to-cyan-400/80 rounded-t-sm transition-all duration-500 opacity-60 hover:opacity-100"
-                    style={{ height: `${(item.cases / maxVal) * 100}%` }}
-                  />
-                  <div className="absolute -top-8 bg-slate-800 text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity border border-slate-600 z-20">
-                    {item.month}: {item.cases}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </Card>
-
-        <Card title="Top Crime Types" icon={AlertTriangle}>
-          <div className="space-y-3 mt-2">
-            {crimeTypes.slice(0, 5).map((crime, i) => (
-              <div key={i} className="flex items-center justify-between">
-                <span className="text-sm text-slate-300">{crime.crimeheadname}</span>
-                <span className="text-xs font-mono text-slate-400">{crime.count}</span>
-              </div>
-            ))}
-          </div>
-        </Card>
-      </div>
-
-      {/* District & Gang Activity */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card title="District-wise Cases" icon={MapIcon}>
-          <div className="space-y-2">
-            {districtData.slice(0, 6).map((d, i) => (
-              <div key={i} className="flex justify-between text-sm">
-                <span className="text-slate-300">{d.districtname}</span>
-                <span className="text-slate-400 font-mono">{d.case_count}</span>
-              </div>
-            ))}
-          </div>
-        </Card>
-        <Card title="Gang Activity" icon={Fingerprint}>
-          <div className="space-y-2">
-            {gangActivity.map((gang, i) => (
-              <div key={i} className="flex justify-between text-sm">
-                <span className="text-slate-300">{gang.gangname}</span>
-                <span className="text-slate-400 font-mono">{gang.member_count} members, {gang.involved_cases} cases</span>
-              </div>
-            ))}
-          </div>
-        </Card>
-      </div>
-    </div>
-  );
-};
-
-// MODULE 3: ML PREDICTIONS
-// const MLPredictiveModule = () => {
-//   // random heat grid to simulate Model processing
-//   let heatGrid = Array.from({ length: 64 }).map(() => Math.floor(Math.random() * 100));
-
-//   function fluctuateGrid(){
-//     heatGrid = heatGrid.map(val => {
-//        const delta = Math.floor(Math.random() * 11) - 5;
-//        let newVal = val + delta;
-
-//        if(newVal < 0) newVal = 0;
-//        if(newVal > 0) newVal = 100;
-//        return newVal;
-//     });
-//     console.log(heatGrid);
-//   }
-
-//   setInterval(fluctuateGrid , 5000 + Math.floor(Math.random() * 1000))
-
-//   return (
-//     <div className="p-8 space-y-6 overflow-y-auto h-full animate-in slide-in-from-bottom-4 duration-500">
-//       <div className="flex items-center justify-between mb-8">
-//         <div>
-//           <h2 className="text-2xl font-bold text-white flex items-center gap-2">
-//             <BrainCircuit className="text-purple-500" /> Predictive AI Models
-//           </h2>
-//           <p className="text-slate-400 text-sm">Forecasting criminal activity using deep learning algorithms.</p>
-//         </div>
-//         <div className="px-4 py-2 bg-purple-900/30 border border-purple-500/50 rounded-lg text-purple-400 text-sm flex items-center gap-2 shadow-[0_0_15px_rgba(168,85,247,0.2)]">
-//           <Activity size={16} className="animate-spin-slow" /> Engine Status: ACTIVE
-//         </div>
-//       </div>
-
-//       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-//         {/* Heatmap Grid */}
-//         <Card title="Spatial Risk Matrix (beta)" icon={Crosshair} className="lg:col-span-1 border-purple-900/50">
-//           <div className="grid grid-cols-8 gap-1 p-2 bg-slate-950 rounded-lg border border-slate-800 relative overflow-hidden">
-//             <div className="absolute inset-0 bg-[linear-gradient(transparent_50%,rgba(168,85,247,0.05)_50%)] bg-[length:100%_4px] pointer-events-none z-10" />
-//             {heatGrid.map((val, i) => (
-//               <div 
-//                 key={i} 
-//                 className="aspect-square rounded-sm transition-all duration-1000"
-//                 style={{ 
-//                   backgroundColor: val > 80 ? '#f43f5e' : val > 50 ? '#f59e0b' : val > 20 ? '#3b82f6' : '#1e293b',
-//                   opacity: val / 100 + 0.2
-//                 }}
-//               />
-//             ))}
-//           </div>
-//           <div className="flex justify-between mt-4 text-[10px] text-slate-500 uppercase tracking-widest font-mono">
-//             <span>Low Risk</span>
-//             <span className="text-rose-500">Critical</span>
-//           </div>
-//         </Card>
-
-//         {/* AI Forecast List */}
-//         <Card title="Immediate Threat Forecast (48 Hrs)" icon={AlertTriangle} className="lg:col-span-2 border-purple-900/50">
-//           <div className="space-y-3">
-//             {MOCK_DATA.ml.hotspots.map((spot, i) => (
-//               <div key={i} className="flex items-center justify-between p-3 bg-slate-950/50 border border-slate-800 rounded-lg hover:border-purple-500/30 transition-colors">
-//                 <div className="flex items-center gap-3">
-//                   <div className={`p-2 rounded-lg ${spot.risk > 80 ? 'bg-rose-900/50 text-rose-400' : 'bg-amber-900/50 text-amber-400'}`}>
-//                     <Fingerprint size={16} />
-//                   </div>
-//                   <div>
-//                     <h4 className="text-sm font-bold text-slate-200">{spot.name}</h4>
-//                     <p className="text-xs text-slate-500 font-mono">Profile: {spot.type}</p>
-//                   </div>
-//                 </div>
-//                 <div className="text-right">
-//                   <div className="text-lg font-black font-mono text-white">{spot.risk}%</div>
-//                   <div className="text-[10px] text-slate-500 uppercase">Probability</div>
-//                 </div>
-//               </div>
-//             ))}
-//           </div>
-//         </Card>
-//       </div>
-//     </div>
-//   );
-// };
-
-
-const MLPredictiveModule = () => {
-  const [districtData, setDistrictData] = useState([]);
-  const [riskyPersons, setRiskyPersons] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [districtRes, riskRes] = await Promise.all([
-          axios.get('http://localhost:8001/api/analytics/district_crimes'),
-          axios.get('http://localhost:8001/api/ml/risk-scores?limit=5'),
-        ]);
-        setDistrictData(districtRes.data);
-        setRiskyPersons(riskRes.data);
-        setLoading(false);
-      } catch (err) {
-        console.error("ML data fetch error:", err);
-        setError("Failed to load predictive data. Is the ML backend running?");
-        setLoading(false);
-      }
-    };
-    fetchData();
-  }, []);
-
-  const maxCases = Math.max(...districtData.map(d => d.case_count), 1);
-  const heatGrid = districtData.length > 0
-    ? Array.from({ length: 64 }).map((_, i) => {
-        // Spread districts across the grid, repeating if fewer districts
-        const idx = i % districtData.length;
-        const val = (districtData[idx].case_count / maxCases) * 100;
-        return Math.min(100, Math.round(val));
-      })
-    : Array.from({ length: 64 }).map(() => 0);
-
-  if (loading) {
-    return (
-      <div className="p-8 flex items-center justify-center h-full text-slate-400">
-        Loading predictive models...
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="p-8 flex items-center justify-center h-full text-red-400">
-        {error}
-      </div>
-    );
-  }
-
-  return (
-    <div className="p-8 space-y-6 overflow-y-auto h-full animate-in slide-in-from-bottom-4 duration-500">
-      <div className="flex items-center justify-between mb-8">
-        <div>
-          <h2 className="text-2xl font-bold text-white flex items-center gap-2">
-            <BrainCircuit className="text-purple-500" /> Predictive AI Models
-          </h2>
-          <p className="text-slate-400 text-sm">Forecasting criminal activity using deep learning algorithms.</p>
-        </div>
-        <div className="px-4 py-2 bg-purple-900/30 border border-purple-500/50 rounded-lg text-purple-400 text-sm flex items-center gap-2 shadow-[0_0_15px_rgba(168,85,247,0.2)]">
-          <Activity size={16} className="animate-spin-slow" /> Engine Status: ACTIVE
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Spatial Risk Matrix (Heatmap) */}
-        <Card title="Spatial Risk Matrix" icon={Crosshair} className="lg:col-span-1 border-purple-900/50">
-          <div className="grid grid-cols-8 gap-1 p-2 bg-slate-950 rounded-lg border border-slate-800 relative overflow-hidden">
-            <div className="absolute inset-0 bg-[linear-gradient(transparent_50%,rgba(168,85,247,0.05)_50%)] bg-[length:100%_4px] pointer-events-none z-10" />
-            {heatGrid.map((val, i) => (
-              <div
-                key={i}
-                className="aspect-square rounded-sm transition-all duration-700"
-                style={{
-                  backgroundColor: val > 80 ? '#f43f5e' : val > 50 ? '#f59e0b' : val > 20 ? '#3b82f6' : '#1e293b',
-                  opacity: val / 100 + 0.2,
-                }}
-              />
-            ))}
-          </div>
-          <div className="flex justify-between mt-4 text-[10px] text-slate-500 uppercase tracking-widest font-mono">
-            <span>Low Risk</span>
-            <span className="text-rose-500">Critical</span>
-          </div>
-        </Card>
-
-        {/* AI Threat Forecast (Top Risky Individuals) */}
-        <Card title="Immediate Threat Forecast (Top 5)" icon={AlertTriangle} className="lg:col-span-2 border-purple-900/50">
-          <div className="space-y-3">
-            {riskyPersons.map((person, i) => (
-              <div key={i} className="flex items-center justify-between p-3 bg-slate-950/50 border border-slate-800 rounded-lg hover:border-purple-500/30 transition-colors">
-                <div className="flex items-center gap-3">
-                  <div className={`p-2 rounded-lg ${person.risk_score > 80 ? 'bg-rose-900/50 text-rose-400' : 'bg-amber-900/50 text-amber-400'}`}>
-                    <Fingerprint size={16} />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-slate-200">{person.accusedname}</h4>
-                    <p className="text-xs text-slate-500 font-mono">ID: {person.accusedmasterid}</p>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-lg font-black font-mono text-white">{person.risk_score.toFixed(1)}</div>
-                  <div className="text-[10px] text-slate-500 uppercase">Risk Score</div>
-                </div>
-              </div>
-            ))}
-            {riskyPersons.length === 0 && (
-              <p className="text-slate-500 text-sm">No high‑risk individuals detected.</p>
-            )}
-          </div>
-        </Card>
-      </div>
-    </div>
-  );
-};
-
-const NetworkModule = () => {
-  const [networkData, setNetworkData] = useState({ nodes: [], edges: [] });
-  const [loading, setLoading] = useState(true);
-  const [selectedNode, setSelectedNode] = useState(null);
-
-  // --- VIRTUAL CANVAS STATE ---
-  const [scale, setScale] = useState(0.8); // Start slightly zoomed out
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [isDragging, setIsDragging] = useState(false);
-  
-  // Track dragging accurately
-  const dragStart = useRef({ x: 0, y: 0 });
-  const canvasRef = useRef(null);
-
-  // A massive virtual canvas gives nodes room to spread out without getting cut off
-  const CANVAS_SIZE = 4000; 
-  const CENTER = CANVAS_SIZE / 2;
-
-  useEffect(() => {
-    axios.get('http://localhost:8001/api/analytics/neo4j-network?limit=80')
-      .then(res => {
-        let rawNodes = res.data.nodes || [];
-        const rawEdges = res.data.edges || [];
-
-        // 1. Sort nodes so Bosses/Leaders are plotted first (in the exact center)
-        rawNodes.sort((a, b) => {
-          const aPriority = (a.nodeType === 'Boss' || a.nodeType === 'Leader') ? 1 : 0;
-          const bPriority = (b.nodeType === 'Boss' || b.nodeType === 'Leader') ? 1 : 0;
-          return bPriority - aPriority;
-        });
-
-        const totalNodes = rawNodes.length;
-        const goldenAngle = 137.5 * (Math.PI / 180); 
-        const maxRadius = 1200; // Wide spread to prevent overlapping
-
-        const nodes = rawNodes.map((node, index) => {
-          const id = node.personId || node.gangId || node.accountId || node.caseId;
-          const name = node.name || node.accountNumber || node.crimeNo || 'Unknown';
-          const role = node.nodeType || 'Unknown';
-          const status = (role === 'Gang' ? 'high' : (node.status === 'Untraced' ? 'arrested' : 'active'));
-          
-          // 2. Center the first node (Boss), spiral the rest outwards
-          const radius = index === 0 ? 0 : 80 + Math.sqrt(index / Math.max(1, totalNodes - 1)) * maxRadius;
-          const angle = index * goldenAngle;
-
-          return {
-            id, name, role, status,
-            // Calculate absolute pixel coordinates on the 4000x4000 canvas
-            x: CENTER + radius * Math.cos(angle),
-            y: CENTER + radius * Math.sin(angle)
-          };
-        });
-
-        setNetworkData({ nodes, edges: rawEdges });
-        setLoading(false);
-      })
-      .catch(err => {
-        console.error("Network fetch error:", err);
-        setLoading(false);
-      });
-  }, []);
-
-  const handleWheel = (e) => {
-    e.preventDefault();
-    const zoomFactor = 0.1;
-    if (e.deltaY < 0) setScale(s => Math.min(s + zoomFactor, 3));
-    else setScale(s => Math.max(s - zoomFactor, 0.2));
-  };
-
-  const handleMouseDown = (e) => {
-    setIsDragging(true);
-    dragStart.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
-  };
-
-  const handleMouseMove = (e) => {
-    if (!isDragging) return;
-    setPan({
-      x: e.clientX - dragStart.current.x,
-      y: e.clientY - dragStart.current.y
-    });
-  };
-
-  const handleMouseUp = () => setIsDragging(false);
-  const resetView = () => { setScale(0.8); setPan({ x: 0, y: 0 }); };
-
-  const formatNodeName = (name, role) => {
-    if (role === 'Case' && name.length > 20) {
-      const parts = name.split('/');
-      return parts.length > 2 ? `${parts[2]}...${parts[parts.length-1]}` : name.substring(0, 15) + '...';
-    }
-    return name;
-  };
-
-  if (loading) return <div className="p-8 text-slate-400 flex justify-center">Initializing Network Graph...</div>;
-
-  return (
-    <div className="p-8 space-y-6 h-full flex flex-col animate-in fade-in duration-500">
-      <div className="flex items-center justify-between mb-2">
-        <div>
-          <h2 className="text-2xl font-bold text-white flex items-center gap-2">
-            <Network className="text-emerald-500" /> Syndicate Mapping
-          </h2>
-          <p className="text-slate-400 text-sm">Visualizing hierarchy, shell corps, and known associates.</p>
-        </div>
-      </div>
-
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-4 gap-6 min-h-0">
-        
-        {/* NETWORK GRAPH AREA */}
-        <Card className="lg:col-span-3 h-full relative overflow-hidden bg-slate-950 border-emerald-900/30">
-          
-          {/* Zoom/Pan Controls */}
-          <div className="absolute bottom-6 left-6 z-50 flex gap-2 bg-slate-900/90 p-2 rounded-lg border border-slate-700 shadow-xl backdrop-blur-md">
-            <button onClick={() => setScale(s => Math.min(s + 0.2, 3))} className="p-2 hover:bg-slate-800 rounded text-slate-300 hover:text-white">
-              <ZoomIn size={20} />
-            </button>
-            <button onClick={resetView} className="p-2 hover:bg-slate-800 rounded text-slate-300 hover:text-white">
-              <Maximize size={20} />
-            </button>
-            <button onClick={() => setScale(s => Math.max(s - 0.2, 0.2))} className="p-2 hover:bg-slate-800 rounded text-slate-300 hover:text-white">
-              <ZoomOut size={20} />
-            </button>
-          </div>
-
-          {/* Graph Viewport */}
-          <div 
-            ref={canvasRef}
-            className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing select-none"
-            onWheel={handleWheel}
-            onMouseDown={handleMouseDown}
-            onMouseMove={handleMouseMove}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
-          >
-            {/* VIRTUAL CANVAS WRAPPER */}
-            <div 
-              className="absolute left-1/2 top-1/2"
-              style={{
-                width: CANVAS_SIZE,
-                height: CANVAS_SIZE,
-                // Center the canvas, then apply pan and scale
-                transform: `translate(-50%, -50%) translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
-                transformOrigin: 'center center',
-                transition: isDragging ? 'none' : 'transform 0.1s ease-out'
-              }}
-            >
-              {/* 1. Edges Layer (SVG) */}
-              <svg className="absolute inset-0 w-full h-full pointer-events-none">
-                {networkData.edges.map((edge, i) => {
-                  const source = networkData.nodes.find(n => n.id === edge.source);
-                  const target = networkData.nodes.find(n => n.id === edge.target);
-                  if (!source || !target) return null;
-                  return (
-                    <line 
-                      key={i}
-                      x1={source.x} y1={source.y}
-                      x2={target.x} y2={target.y}
-                      stroke="#10b981"
-                      strokeWidth={2 / scale} // Prevents thick lines when zooming in
-                      strokeOpacity="0.4"
-                      strokeDasharray="6 6"
-                      className="animate-[dash_30s_linear_infinite]"
-                    />
-                  );
-                })}
-              </svg>
-
-              {/* 2. Nodes Layer (HTML) */}
-              {networkData.nodes.map((node) => {
-                const isBoss = node.role === 'Boss' || node.role === 'Leader';
-                const isCase = node.role === 'Case';
-                
-                return (
-                  <div 
-                    key={node.id} 
-                    className="absolute flex flex-col items-center group cursor-pointer"
-                    // Position based on virtual canvas coordinates
-                    style={{ left: node.x, top: node.y, transform: 'translate(-50%, -50%)' }}
-                    onClick={(e) => { e.stopPropagation(); setSelectedNode(node); }}
-                  >
-                    {/* Node Avatar */}
-                    <div className={`rounded-full border-2 flex items-center justify-center z-10 transition-transform group-hover:scale-125 shadow-[0_0_20px_rgba(0,0,0,0.8)] ${
-                      isBoss ? 'w-16 h-16 bg-slate-900 border-rose-500 text-rose-500' :
-                      isCase ? 'w-10 h-10 bg-slate-900 border-indigo-500 text-indigo-500' :
-                      node.status === 'arrested' ? 'w-12 h-12 bg-slate-900 border-emerald-500 text-emerald-500' :
-                      'w-12 h-12 bg-slate-900 border-amber-500 text-amber-500'
-                    }`}>
-                      {isBoss ? <ShieldAlert size={28} /> : isCase ? <Network size={20} /> : <User size={20} />}
-                    </div>
-                    
-                    {/* Node Label (Scales down slightly when zooming in heavily) */}
-                    <div 
-                      className="mt-2 text-center bg-slate-950/90 px-3 py-1.5 rounded-md border border-slate-700/50 backdrop-blur-md opacity-80 group-hover:opacity-100 group-hover:z-50 transition-opacity whitespace-nowrap"
-                      style={{ transform: `scale(${Math.max(0.6, 1 / scale)})`, transformOrigin: 'top center' }}
-                    >
-                      <p className="text-xs font-bold text-white">{formatNodeName(node.name, node.role)}</p>
-                      <p className="text-[10px] text-slate-400 uppercase tracking-wider">{node.role}</p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </Card>
-
-        {/* SIDEBAR: TARGET DETAILS */}
-        <Card title="Intel Profile" icon={Eye} className="h-full border-emerald-900/30 overflow-hidden flex flex-col">
-          <div className="p-4 flex-1 overflow-y-auto">
-            {selectedNode ? (
-              <div className="flex flex-col items-center animate-in slide-in-from-right-4">
-                <div className={`w-24 h-24 rounded-full border-4 flex items-center justify-center mb-4 shadow-[0_0_30px_rgba(0,0,0,0.5)] ${
-                  selectedNode.status === 'active' || selectedNode.role === 'Boss' ? 'bg-slate-900 border-rose-500 text-rose-500 shadow-rose-900/20' :
-                  selectedNode.role === 'Case' ? 'bg-slate-900 border-indigo-500 text-indigo-500 shadow-indigo-900/20' :
-                  'bg-slate-900 border-amber-500 text-amber-500'
-                }`}>
-                  {selectedNode.role === "Boss" ? <ShieldAlert size={40} /> : selectedNode.role === "Case" ? <Network size={40} /> : <User size={40} />}
-                </div>
-                
-                <h3 className="text-xl font-black text-white text-center break-words w-full">{selectedNode.name}</h3>
-                <p className="text-emerald-500 text-xs font-mono font-bold mt-2 bg-emerald-950/30 px-3 py-1 rounded-full border border-emerald-500/20">
-                  ID: {selectedNode.id.substring(0, 12)}...
-                </p>
-                
-                <div className="space-y-3 mt-8 w-full">
-                  <div className="bg-slate-900/50 p-4 rounded-lg border border-slate-800">
-                    <p className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Classification</p>
-                    <p className="text-sm text-slate-200 mt-1">{selectedNode.role || "Unknown Associate"}</p>
-                  </div>
-                  <div className="bg-slate-900/50 p-4 rounded-lg border border-slate-800">
-                    <p className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Current Status</p>
-                    <p className="text-sm text-slate-200 mt-1 uppercase">
-                      {selectedNode.status === 'high' ? 'High Priority' : selectedNode.status}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center h-full text-slate-500 mt-10">
-                <Network size={48} className="mb-4 opacity-20" />
-                <p className="text-sm text-center">Select a node on the map to<br/>view detailed intelligence.</p>
-              </div>
-            )}
-          </div>
-        </Card>
-
-      </div>
-    </div>
-  );
-};
-
-// MAIN APPLICATION ROOT (Routing & Layout)
+// ============================================================================
+// 4. MAIN PALANTIR-GRADE APPLICATION SHELL (ZERO SIDEBAR)
+// ============================================================================
 export default function App() {
-  const [activeModule, setActiveModule] = useState('chat');
+  const [activeWorkbench, setActiveWorkbench] = useState('analytics');
+  const [aipOpen, setAipOpen] = useState(false);
+  const [pendingAipQuery, setPendingAipQuery] = useState(null);
+  const [omnibarOpen, setOmnibarOpen] = useState(false);
+  const [clock, setClock] = useState(() => new Date());
+  const [apiLatency, setApiLatency] = useState({ status: 'checking', ms: null });
 
-  const navigation = [
-    { id: 'chat', icon: DatabaseIcon, label: "Conversional AI Assistant", color: "text-red-500", bg: "bg-blue-600" },
-    { id: 'analytics', icon: BarChart3, label: "Crime Analytics", color: "text-blue-500", bg: "bg-blue-600" },
-    { id: 'ml', icon: BrainCircuit, label: "Predictive AI", color: "text-purple-500", bg: "bg-purple-600" },
-    { id: 'network', icon: Network, label: "Network Map", color: "text-emerald-500", bg: "bg-emerald-600" },
-  ];
+  // Live clock
+  useEffect(() => {
+    const t = setInterval(() => setClock(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Lightweight backend telemetry heartbeat
+  useEffect(() => {
+    let active = true;
+    const ping = async () => {
+      const start = performance.now();
+      try {
+        await axios.get(`${INTEL_API}/analytics/stats/enhanced`, { timeout: 4000 });
+        if (active) {
+          setApiLatency({ status: 'online', ms: Math.round(performance.now() - start) });
+        }
+      } catch {
+        if (active) setApiLatency({ status: 'degraded', ms: null });
+      }
+    };
+    ping();
+    const interval = setInterval(ping, 45000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
+
+  // Global keyboard shortcuts (⌘K Omnibar, ⌘J AIP Co-Pilot, Esc close)
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setOmnibarOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setAipOpen((v) => !v);
+      } else if (e.key === 'Escape') {
+        setOmnibarOpen(false);
+        setAipOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleOpenAIP = useCallback((initialQuery = null) => {
+    if (initialQuery) setPendingAipQuery(initialQuery);
+    setAipOpen(true);
+  }, []);
+
+  const handleConsumePendingQuery = useCallback(() => {
+    setPendingAipQuery(null);
+  }, []);
 
   return (
-    <div className="flex h-screen bg-slate-950 text-slate-200 font-sans overflow-hidden selection:bg-blue-500/30">
-      
-      {/* SIDEBAR */}
-      <aside className="hidden md:flex flex-col w-72 bg-slate-950 border-r border-slate-800/80 z-50 relative">
-        {/* Decorative scanner line */}
-        <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-blue-500 to-transparent opacity-50 animate-[scan_3s_ease-in-out_infinite]" />
-        
-        <div className="p-6 flex items-center gap-4 border-b border-slate-800/80 bg-slate-900/50 backdrop-blur-md">
-          <div className="relative">
-            <div className="absolute inset-0 bg-blue-500 blur-md opacity-30 rounded-lg animate-pulse" />
-            <div className="p-2.5 bg-slate-900 border border-slate-700 rounded-lg relative z-10">
-              <Shield className="text-blue-400" size={24} />
+    <div className="flex flex-col h-screen w-screen bg-[#07080a] text-zinc-200 font-sans overflow-hidden selection:bg-blue-500/30 selection:text-white">
+      {/* ====================================================================
+          TOP FULL-BLEED HYPERGRAPH / PALANTIR COMMAND DECK (NO SIDEBAR)
+      ==================================================================== */}
+      <header className="h-14 px-4 sm:px-6 border-b border-white/[0.08] bg-[#050608]/95 backdrop-blur-xl flex items-center justify-between gap-4 shrink-0 z-40">
+        {/* Left: Brand Identity */}
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveWorkbench('analytics')}
+            className="flex items-center gap-2.5 cursor-pointer group"
+          >
+            <div className="w-7 h-7 border border-white/[0.15] bg-[#090b0f] flex items-center justify-center group-hover:border-blue-400/60 transition-colors">
+              <Shield size={14} className="text-blue-400" />
             </div>
-          </div>
-          <div>
-            <h1 className="text-lg font-black text-white tracking-widest font-mono">CrimeLens</h1>
-            <p className="text-[10px] text-emerald-400 flex items-center gap-1.5 uppercase tracking-widest font-bold">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Secure Link Active
-            </p>
-          </div>
+            <div className="text-left leading-none">
+              <span className="text-sm font-semibold text-white tracking-tight block">
+                CrimeLens
+              </span>
+              <span className="text-[9px] font-mono uppercase tracking-[0.2em] text-zinc-500">
+                gotham.os
+              </span>
+            </div>
+          </button>
         </div>
 
-        <nav className="flex-1 p-4 space-y-2 overflow-y-auto bg-slate-900/20">
-          <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-4 ml-2">Core Modules</p>
-          {navigation.map((item) => {
-            const isActive = activeModule === item.id;
+        {/* Center: Precision Segmented Workbench Switcher */}
+        <nav className="flex items-center bg-[#090b0f] border border-white/[0.08] p-0.5">
+          {WORKBENCHES.map((wb) => {
+            const Icon = wb.icon;
+            const isActive = activeWorkbench === wb.id;
             return (
-              <button 
-                key={item.id} onClick={() => setActiveModule(item.id)}
-                className={`w-full flex items-center gap-3 px-4 py-3.5 rounded-xl transition-all duration-300 ${
-                  isActive 
-                    ? `${item.bg} text-white shadow-lg shadow-black/50 border border-white/10 translate-x-1` 
-                    : `text-slate-400 hover:bg-slate-800/80 hover:text-slate-200 border border-transparent`
+              <button
+                key={wb.id}
+                type="button"
+                onClick={() => setActiveWorkbench(wb.id)}
+                className={`relative px-3 sm:px-4 py-1.5 text-xs font-mono transition-colors cursor-pointer flex items-center gap-2 ${
+                  isActive ? 'text-white' : 'text-zinc-500 hover:text-zinc-200'
                 }`}
               >
-                <item.icon size={18} className={isActive ? "text-white" : item.color} />
-                <span className="font-semibold text-sm tracking-wide">{item.label}</span>
-                {isActive && <div className="ml-auto w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_8px_white]" />}
+                {isActive && (
+                  <motion.span
+                    layoutId="active-workbench-pill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    className="absolute inset-0 bg-white/[0.08] border border-white/[0.14]"
+                  />
+                )}
+                <Icon
+                  size={13}
+                  className={`relative z-10 ${isActive ? 'text-blue-400' : 'text-zinc-500'}`}
+                />
+                <span className="relative z-10 hidden sm:inline">{wb.label}</span>
+                <span className="relative z-10 sm:hidden">{wb.num}</span>
               </button>
             );
           })}
         </nav>
 
-        <div className="p-5 border-t border-slate-800/80 bg-slate-900/50">
-          <div className="bg-slate-950 p-4 rounded-xl border border-slate-800/80 relative overflow-hidden group cursor-help">
-            <div className="absolute inset-0 bg-blue-500/5 group-hover:bg-blue-500/10 transition-colors" />
-            <div className="flex justify-between items-end mb-2">
-              <p className="text-[10px] text-slate-400 uppercase tracking-widest font-bold font-mono">Server Load</p>
-              <p className="text-xs text-blue-400 font-mono font-bold">45%</p>
-            </div>
-            <div className="w-full bg-slate-900 rounded-full h-1 border border-slate-800">
-              <div className="bg-blue-500 h-1 rounded-full shadow-[0_0_10px_rgba(59,130,246,0.8)]" style={{ width: '45%' }} />
-            </div>
+        {/* Right: Omnibar, Live Ping, AIP Co-Pilot Launch Pill */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          {/* Backend Latency Pill */}
+          <div className="hidden xl:flex items-center gap-2 px-2.5 py-1 border border-white/[0.08] bg-[#090b0f] text-[10px] font-mono">
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                apiLatency.status === 'online'
+                  ? 'bg-emerald-400'
+                  : apiLatency.status === 'degraded'
+                  ? 'bg-amber-400'
+                  : 'bg-zinc-500 animate-pulse'
+              }`}
+            />
+            <span className="text-zinc-400">
+              {apiLatency.status === 'online'
+                ? `API ${apiLatency.ms}ms`
+                : apiLatency.status === 'degraded'
+                ? 'API OFFLINE'
+                : 'SYNCING'}
+            </span>
           </div>
-        </div>
-      </aside>
 
-      {/* MAIN VIEWPORT */}
-      <main className="flex-1 flex flex-col relative bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 to-slate-950">
-        {/* Dynamic header changing based on module */}
-        <header className="h-16 flex items-center justify-between px-6 border-b border-slate-800/60 bg-slate-900/50 backdrop-blur-md sticky top-0 z-50">
-          <div className="flex items-center gap-3">
-            <button className="md:hidden text-slate-400 hover:text-white"><Menu size={24} /></button>
-            <div className="px-3 py-1 bg-slate-950 border border-slate-800 rounded text-xs font-mono text-slate-400 hidden md:flex items-center gap-2">
-              <Database size={12} /> {activeModule.toUpperCase()}_ENGINE_V2.4
-            </div>
-          </div>
-          <div className="flex items-center gap-4">
-            <div className="text-right hidden sm:block mr-2">
-              <p className="text-xs font-bold text-slate-200">OP. VARDHAN</p>
-              <p className="text-[10px] text-slate-500 uppercase">Clearance: Level 5</p>
-            </div>
-            <div className="w-8 h-8 rounded border border-slate-700 bg-slate-800 flex items-center justify-center">
-              <User size={16} className="text-slate-400" />
-            </div>
-          </div>
-        </header>
+          {/* Omnibar Trigger */}
+          <button
+            type="button"
+            onClick={() => setOmnibarOpen(true)}
+            className="hidden md:inline-flex items-center gap-2 px-3 py-1.5 border border-white/[0.1] bg-[#090b0f] hover:border-white/[0.22] text-[11px] font-mono text-zinc-400 hover:text-white transition-colors cursor-pointer"
+          >
+            <Command size={11} />
+            <span>Omnibar</span>
+            <kbd className="text-[10px] text-zinc-500 border border-white/[0.1] px-1">
+              ⌘K
+            </kbd>
+          </button>
 
-        {/* ROUTER OUTLET */}
-        <div className="flex-1 overflow-hidden relative">
-          {activeModule === 'chat' && <ChatModule />}
-          {activeModule === 'analytics' && <AnalyticsPage />}
-          {activeModule === 'ml' && <MLPredictiveModule />}
-          {activeModule === 'network' && <NetworkModule />}
+          {/* Stark White Hypergraph Pill: Launch AIP Co-Pilot */}
+          <button
+            type="button"
+            onClick={() => handleOpenAIP(null)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <Terminal size={12} />
+            <span>AIP Co-Pilot</span>
+          </button>
         </div>
+      </header>
+
+      {/* ====================================================================
+          FULL-BLEED WORKBENCH VIEWPORT (100% WIDTH)
+      ==================================================================== */}
+      <main className="flex-1 min-h-0 overflow-hidden relative bg-[#07080a]">
+        <AnimatePresence mode="wait">
+          {activeWorkbench === 'analytics' && (
+            <motion.div
+              key="wb-analytics"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="h-full w-full"
+            >
+              <AnalyticsPage />
+            </motion.div>
+          )}
+
+          {activeWorkbench === 'ml' && (
+            <motion.div
+              key="wb-ml"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="h-full w-full"
+            >
+              <ErrorBoundary moduleCode="ml.inference" moduleName="Predictive AI">
+                <MLPredictiveWorkbench onInvestigateInAIP={handleOpenAIP} />
+              </ErrorBoundary>
+            </motion.div>
+          )}
+
+          {activeWorkbench === 'network' && (
+            <motion.div
+              key="wb-network"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="h-full w-full overflow-y-auto p-4 sm:p-6 lg:p-8"
+            >
+              <div className="max-w-[1600px] mx-auto">
+                <ErrorBoundary
+                  moduleCode="net.topology"
+                  moduleName="Criminal Network Topology"
+                >
+                  <NetworkSection />
+                </ErrorBoundary>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </main>
+
+      {/* ====================================================================
+          ULTRA-THIN PALANTIR TELEMETRY STATUS RAIL
+      ==================================================================== */}
+      <footer className="h-7 px-4 sm:px-6 border-t border-white/[0.08] bg-[#050608] flex items-center justify-between text-[10px] font-mono text-zinc-500 shrink-0 z-40">
+        <div className="flex items-center gap-3">
+          <span className="text-zinc-300">OP.VARDHAN · L5</span>
+          <span className="text-zinc-700">|</span>
+          <span className="hidden sm:inline">KARNATAKA STATE INTEL</span>
+        </div>
+
+        <div className="flex items-center gap-4">
+          <span className="hidden md:inline">⌘K OMNIBAR · ⌘J AIP CO-PILOT</span>
+          <span className="text-zinc-300 tabular-nums">
+            {clock.toISOString().slice(0, 10)}{' '}
+            {clock.toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            })}
+          </span>
+        </div>
+      </footer>
+
+      {/* OVERLAYS */}
+      <AIPCopilotDrawer
+        open={aipOpen}
+        onClose={() => setAipOpen(false)}
+        pendingQuery={pendingAipQuery}
+        onConsumePendingQuery={handleConsumePendingQuery}
+        activeWorkbench={activeWorkbench}
+      />
+
+      <GlobalOmnibar
+        open={omnibarOpen}
+        onClose={() => setOmnibarOpen(false)}
+        onSelectWorkbench={setActiveWorkbench}
+        onOpenAIP={handleOpenAIP}
+      />
     </div>
   );
 }

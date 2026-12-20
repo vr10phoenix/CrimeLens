@@ -659,7 +659,7 @@ const CommandCentreCards = ({ liveMode = true }) => {
               {lastSynced.toISOString().slice(0, 10)} · LIVE INTELLIGENCE
             </p>
             <h1 className="text-3xl sm:text-4xl font-semibold text-white tracking-tight leading-[1.12] mb-4">
-              Crime Intelligence Graph.
+              Crime Intelligence.
             </h1>
             <p className="text-sm text-zinc-400 leading-relaxed max-w-md">
               Real-time spatial, temporal, and Neo4j syndicate telemetry across{' '}
