@@ -1,5 +1,6 @@
 # Analytics/core/ml_loader.py
 import hashlib
+import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,10 +29,10 @@ def _file_fingerprint(path: Path) -> Optional[str]:
 
 class MLRegistry:
     """
-    Thread-safe singleton registry for ML artifacts (Prophet forecast model,
-    risk classifier, feature scaler, and precomputed risk scores DataFrame).
-
-    Call `ml_registry.load_all()` inside FastAPI's lifespan startup hook.
+    Thread-safe singleton registry for ML artifacts:
+      - Forecaster v2 bundle (forecast_cache, backtest_metrics, surge_alerts, shift_demand)
+      - Legacy Prophet forecast_model.pkl (fallback)
+      - Risk classifier, feature scaler, and precomputed risk_scores.csv
     """
 
     def __init__(self) -> None:
@@ -41,8 +42,15 @@ class MLRegistry:
         self.risk_scaler: Any = None
         self.risk_scores_df: Optional[pd.DataFrame] = None
 
+        # Forecaster v2 artifacts
+        self.forecast_v2_cache: Optional[dict[str, Any]] = None
+        self.forecast_v2_metrics: Optional[dict[str, Any]] = None
+        self.forecast_v2_surges: Optional[dict[str, Any]] = None
+        self.forecast_v2_shifts: Optional[dict[str, Any]] = None
+
         self._loaded_at: Optional[str] = None
         self._metadata: dict[str, dict[str, Any]] = {
+            "forecaster_v2": {"status": "unloaded", "version": None, "series": 0, "error": None},
             "forecast_model": {"status": "unloaded", "version": None, "error": None},
             "risk_model": {"status": "unloaded", "version": None, "error": None},
             "risk_scaler": {"status": "unloaded", "version": None, "error": None},
@@ -52,6 +60,53 @@ class MLRegistry:
     # -----------------------------------------------------------------------
     # Internal Loaders
     # -----------------------------------------------------------------------
+    def _load_json_artifact(self, path: Path) -> Optional[dict[str, Any]]:
+        if not path.is_file():
+            return None
+        try:
+            with path.open("r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception as exc:
+            logger.exception("Failed to load JSON artifact %s: %s", path, exc)
+            return None
+
+    def _load_forecaster_v2(self) -> None:
+        cache = self._load_json_artifact(settings.FORECAST_V2_CACHE_PATH)
+        metrics = self._load_json_artifact(settings.FORECAST_V2_METRICS_PATH)
+        surges = self._load_json_artifact(settings.FORECAST_V2_SURGE_PATH)
+        shifts = self._load_json_artifact(settings.FORECAST_V2_SHIFT_PATH)
+
+        self.forecast_v2_cache = cache
+        self.forecast_v2_metrics = metrics
+        self.forecast_v2_surges = surges
+        self.forecast_v2_shifts = shifts
+
+        if cache and isinstance(cache.get("series"), dict):
+            version = cache.get("version") or _file_fingerprint(settings.FORECAST_V2_CACHE_PATH)
+            series_count = len(cache["series"])
+            self._metadata["forecaster_v2"] = {
+                "status": "ok",
+                "version": version,
+                "engine": cache.get("engine"),
+                "series": series_count,
+                "error": None,
+            }
+            logger.info(
+                "Loaded Forecaster v2 (v=%s, engine=%s, series=%d)",
+                version,
+                cache.get("engine"),
+                series_count,
+            )
+        else:
+            msg = f"Forecaster v2 cache not found at {settings.FORECAST_V2_CACHE_PATH}"
+            logger.warning("[forecaster_v2] %s", msg)
+            self._metadata["forecaster_v2"] = {
+                "status": "missing",
+                "version": None,
+                "series": 0,
+                "error": msg,
+            }
+
     def _load_joblib_artifact(self, key: str, path: Path) -> Any:
         if not path.is_file():
             msg = f"Artifact not found at {path}"
@@ -82,9 +137,11 @@ class MLRegistry:
             df = pd.read_csv(path)
             if "risk_score" in df.columns:
                 df["risk_score"] = pd.to_numeric(df["risk_score"], errors="coerce")
-                df = df.dropna(subset=["risk_score"]).sort_values(
-                    "risk_score", ascending=False
-                ).reset_index(drop=True)
+                df = (
+                    df.dropna(subset=["risk_score"])
+                    .sort_values("risk_score", ascending=False)
+                    .reset_index(drop=True)
+                )
 
             version = _file_fingerprint(path)
             self._metadata[key] = {
@@ -111,6 +168,7 @@ class MLRegistry:
     def load_all(self) -> None:
         """Load (or hot-reload) all ML models and scoring tables into memory."""
         with self._lock:
+            self._load_forecaster_v2()
             self.forecast_model = self._load_joblib_artifact(
                 "forecast_model", settings.FORECAST_MODEL_PATH
             )
@@ -128,6 +186,10 @@ class MLRegistry:
     def unload_all(self) -> None:
         """Release model references cleanly on FastAPI shutdown."""
         with self._lock:
+            self.forecast_v2_cache = None
+            self.forecast_v2_metrics = None
+            self.forecast_v2_surges = None
+            self.forecast_v2_shifts = None
             self.forecast_model = None
             self.risk_model = None
             self.risk_scaler = None
@@ -137,6 +199,14 @@ class MLRegistry:
     # -----------------------------------------------------------------------
     # Safe Accessors (Fail Cleanly with 503 if Unavailable)
     # -----------------------------------------------------------------------
+    def require_forecaster_v2(self) -> dict[str, Any]:
+        if self.forecast_v2_cache is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Forecaster v2 bundle is not loaded. Run `python train_forecaster_v2.py` first.",
+            )
+        return self.forecast_v2_cache
+
     def require_forecast_model(self) -> Any:
         if self.forecast_model is None:
             raise HTTPException(
@@ -166,15 +236,16 @@ class MLRegistry:
     # -----------------------------------------------------------------------
     def get_status(self) -> dict[str, Any]:
         with self._lock:
-            all_ready = all(
-                meta["status"] == "ok" for meta in self._metadata.values()
+            forecast_ready = (
+                self._metadata["forecaster_v2"]["status"] == "ok"
+                or self._metadata["forecast_model"]["status"] == "ok"
             )
+            risk_ready = self._metadata["risk_scores_df"]["status"] == "ok"
             return {
-                "ready": all_ready,
+                "ready": forecast_ready and risk_ready,
                 "loaded_at": self._loaded_at,
                 "artifacts": {k: dict(v) for k, v in self._metadata.items()},
             }
 
 
-# Shared singleton instance imported by main.py and routers/ml_predictions.py
 ml_registry = MLRegistry()
